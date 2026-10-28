@@ -224,7 +224,20 @@ func (a *App) printByCategory(techs []domain.Technology) {
 				fmt.Fprintf(tw, "    • %s\t\n", e)
 			}
 			for _, c := range t.CVEs {
-				fmt.Fprintf(tw, "    🔴 %s %s\n", a.red(c.ID), c.URL)
+				label := c.ID
+				if c.KnownExploited {
+					label += " · KNOWN EXPLOITED"
+				}
+				fmt.Fprintf(tw, "    🔴 %s\t%s\n", a.red(label), c.URL)
+				if c.Published != "" {
+					fmt.Fprintf(tw, "      %s\t\n", a.paint(90, "published "+c.Published))
+				}
+				for _, r := range c.References {
+					fmt.Fprintf(tw, "      %s\t\n", a.paint(90, "exploit ref "+r))
+				}
+				if c.KEV != nil && c.KEV.RequiredAction != "" {
+					fmt.Fprintf(tw, "      %s\n", a.yellow("CISA: "+c.KEV.RequiredAction+" (remediate by "+c.KEV.DueDate+")"))
+				}
 			}
 		}
 	}

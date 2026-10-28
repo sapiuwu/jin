@@ -7,8 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aliftech/jin/internal/domain"
@@ -18,6 +20,14 @@ import (
 
 const (
 	nvdBaseURL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+	// cisaKEVURL is the CISA Known Exploited Vulnerabilities (KEV) catalog
+	// feed, used to flag which detected CVEs are confirmed exploited in the
+	// wild rather than merely known. It is authoritative and freely
+	// downloadable, so it is fetched once per run and cached like NVD data.
+	cisaKEVURL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+	// kevCacheKey is the cache key under which the KEV catalog is stored in
+	// the shared NVD cache (distinct from the cpe:* product keys).
+	kevCacheKey = "kev:catalog"
 	// nvdRateWindow is the fixed window NVD enforces its request budget on.
 	nvdRateWindow = 30 * time.Second
 	// nvdMaxRetries is how many additional attempts are made after a 403/429.
@@ -42,6 +52,14 @@ type NVDChecker struct {
 	limiter    *rateLimiter
 	cache      *Cache // optional; nil disables caching
 	backoff    time.Duration
+
+	// kevEndoint is the CISA KEV catalog URL, overridable for tests.
+	kevEndpoint string
+	// kevMu guards the lazily-loaded, memoized KEV catalog so NVD checks
+	// that run concurrently only fetch it once.
+	kevMu     sync.Mutex
+	kevLoaded bool
+	kevCat    map[string]domain.KEVInfo
 }
 
 // NVDOption configures optional behaviour of the adapter.
@@ -69,9 +87,10 @@ func WithNVDCache(cache *Cache) NVDOption {
 // proxy ("" for a direct connection).
 func NewNVDChecker(timeout time.Duration, proxy string, opts ...NVDOption) out.CVEChecker {
 	c := &NVDChecker{
-		client:   newHTTPClient(timeout, proxy),
-		endpoint: nvdBaseURL,
-		backoff:  time.Second,
+		client:      newHTTPClient(timeout, proxy),
+		endpoint:    nvdBaseURL,
+		kevEndpoint: cisaKEVURL,
+		backoff:     time.Second,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -151,18 +170,26 @@ type cveMetrics struct {
 	} `json:"cvssMetricV2"`
 }
 
+// nvdReference is a single advisory reference entry in an NVD response.
+type nvdReference struct {
+	URL string `json:"url"`
+}
+
 type nvdResponse struct {
 	Vulnerabilities []struct {
 		CVE struct {
-			ID      string     `json:"id"`
-			Metrics cveMetrics `json:"metrics"`
+			ID         string         `json:"id"`
+			Published  string         `json:"published"`
+			Metrics    cveMetrics     `json:"metrics"`
+			References []nvdReference `json:"references"`
 		} `json:"cve"`
 	} `json:"vulnerabilities"`
 }
 
 // Check implements out.CVEChecker. Answers are served from the cache when
 // fresh; otherwise the request is paced through the rate limiter before
-// hitting NVD.
+// hitting NVD. Results are sorted newest-first and enriched against the CISA
+// Known Exploited Vulnerabilities catalog.
 func (c *NVDChecker) Check(ctx context.Context, name, version string) ([]domain.CVE, error) {
 	triplet, ok := cpeTriplet[name]
 	if !ok || version == "" {
@@ -180,6 +207,7 @@ func (c *NVDChecker) Check(ctx context.Context, name, version string) ([]domain.
 		if raw, found := c.cache.Get(cpe); found {
 			var cached []domain.CVE
 			if err := json.Unmarshal(raw, &cached); err == nil {
+				c.enrichWithKEV(ctx, cached)
 				return cached, nil
 			}
 		}
@@ -194,12 +222,122 @@ func (c *NVDChecker) Check(ctx context.Context, name, version string) ([]domain.
 		return nil, err
 	}
 
+	c.enrichWithKEV(ctx, cves)
+
 	if c.cache != nil {
 		if raw, err := json.Marshal(cves); err == nil {
 			c.cache.Set(cpe, raw)
 		}
 	}
 	return cves, nil
+}
+
+// enrichWithKEV marks every CVE that appears in the CISA Known Exploited
+// Vulnerabilities catalog, attaching the catalog's remediation deadline and
+// required action. It is idempotent, so cached results can be re-enriched
+// safely, and never fails the lookup: enrichment is best-effort metadata.
+func (c *NVDChecker) enrichWithKEV(ctx context.Context, cves []domain.CVE) {
+	catalog := c.kevCatalog(ctx)
+	if len(catalog) == 0 {
+		return
+	}
+	for i := range cves {
+		kev, ok := catalog[cves[i].ID]
+		if !ok {
+			continue
+		}
+		cves[i].KnownExploited = true
+		v := kev
+		cves[i].KEV = &v
+	}
+}
+
+// kevCatalog lazily loads the CISA Known Exploited Vulnerabilities catalog
+// exactly once per run, reusing the shared NVD cache so later runs skip the
+// network entirely. A load failure is non-fatal: results simply go
+// unannotated (an empty catalog), and the empty map is memoized so we don't
+// hammer a flaky feed on every concurrent CVE check.
+func (c *NVDChecker) kevCatalog(ctx context.Context) map[string]domain.KEVInfo {
+	c.kevMu.Lock()
+	defer c.kevMu.Unlock()
+	if c.kevLoaded {
+		return c.kevCat
+	}
+	c.kevLoaded = true
+	c.kevCat = map[string]domain.KEVInfo{}
+
+	if c.cache != nil {
+		if raw, ok := c.cache.Get(kevCacheKey); ok {
+			var cat map[string]domain.KEVInfo
+			if err := json.Unmarshal(raw, &cat); err == nil {
+				c.kevCat = cat
+				return c.kevCat
+			}
+		}
+	}
+
+	body, err := c.fetchKEV(ctx)
+	if err != nil {
+		return c.kevCat
+	}
+	cat, err := decodeKEVCatalog(body)
+	if err != nil {
+		return c.kevCat
+	}
+	c.kevCat = cat
+	if c.cache != nil {
+		if raw, err := json.Marshal(cat); err == nil {
+			c.cache.Set(kevCacheKey, raw)
+		}
+	}
+	return c.kevCat
+}
+
+// fetchKEV retrieves the CISA KEV catalog feed body.
+func (c *NVDChecker) fetchKEV(ctx context.Context) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.kevEndpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "jin-cve-checker/"+appversion.Version)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("cisa kev returned status %d", resp.StatusCode)
+	}
+	return io.ReadAll(resp.Body)
+}
+
+// kevResponse is the top-level shape of the CISA KEV catalog JSON feed.
+type kevResponse struct {
+	Vulnerabilities []kevEntry `json:"vulnerabilities"`
+}
+
+type kevEntry struct {
+	CVEID          string `json:"cveID"`
+	DueDate        string `json:"dueDate"`
+	RequiredAction string `json:"requiredAction"`
+}
+
+// decodeKEVCatalog flattens the CISA KEV feed into a CVE-ID → details map.
+func decodeKEVCatalog(body []byte) (map[string]domain.KEVInfo, error) {
+	var r kevResponse
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, err
+	}
+	cat := make(map[string]domain.KEVInfo, len(r.Vulnerabilities))
+	for _, e := range r.Vulnerabilities {
+		if e.CVEID == "" {
+			continue
+		}
+		cat[e.CVEID] = domain.KEVInfo{DueDate: e.DueDate, RequiredAction: e.RequiredAction}
+	}
+	return cat, nil
 }
 
 // fetch performs the actual NVD query, retrying throttling responses
@@ -271,7 +409,8 @@ func (c *NVDChecker) fetch(ctx context.Context, cpe string) ([]domain.CVE, error
 	}
 }
 
-// decodeNVDCVEs converts an NVD 2.0 response body into domain.CVE values.
+// decodeNVDCVEs converts an NVD 2.0 response body into domain.CVE values,
+// trimmed to publish date only and ordered from newest to oldest.
 func decodeNVDCVEs(body []byte) ([]domain.CVE, error) {
 	var r nvdResponse
 	if err := json.Unmarshal(body, &r); err != nil {
@@ -280,12 +419,78 @@ func decodeNVDCVEs(body []byte) ([]domain.CVE, error) {
 	cves := make([]domain.CVE, 0, len(r.Vulnerabilities))
 	for _, v := range r.Vulnerabilities {
 		cves = append(cves, domain.CVE{
-			ID:       v.CVE.ID,
-			Severity: nvdSeverity(v.CVE.Metrics),
-			URL:      "https://nvd.nist.gov/vuln/detail/" + v.CVE.ID,
+			ID:         v.CVE.ID,
+			Severity:   nvdSeverity(v.CVE.Metrics),
+			Published:  formatPublished(v.CVE.Published),
+			References: exploitReferences(v.CVE.References),
+			URL:        "https://nvd.nist.gov/vuln/detail/" + v.CVE.ID,
 		})
 	}
+	sortCvesByNewest(cves)
 	return cves, nil
+}
+
+// sortCvesByNewest orders CVEs most-recently-published first. NVD publishes
+// timestamps in a single ISO-8601 format, so plain string comparison equals
+// chronological ordering; missing dates sort last.
+func sortCvesByNewest(cves []domain.CVE) {
+	sort.SliceStable(cves, func(i, j int) bool {
+		return cves[i].Published > cves[j].Published
+	})
+}
+
+// formatPublished trims an NVD published timestamp (e.g. 2024-06-01T12:00:00.000)
+// down to a date so reports stay compact. Unparseable values are clipped
+// defensively instead of failing the whole lookup.
+func formatPublished(ts string) string {
+	ts = strings.TrimSpace(ts)
+	if ts == "" {
+		return ""
+	}
+	for _, layout := range []string{"2006-01-02T15:04:05.000", "2006-01-02T15:04:05", time.RFC3339} {
+		if t, err := time.Parse(layout, ts); err == nil {
+			return t.Format("2006-01-02")
+		}
+	}
+	return ts[:min(len(ts), 10)]
+}
+
+// maxExploitRefs caps how many public exploit references are reported per
+// CVE so a single advisory cannot drown the human report.
+const maxExploitRefs = 3
+
+// exploitReferences keeps only NVD references that point at public exploit
+// or proof-of-concept resources, so the report answers "is there a public
+// exploit for this?" without flooding the user with every vendor advisory.
+func exploitReferences(refs []nvdReference) []string {
+	var out []string
+	for _, r := range refs {
+		u := strings.TrimSpace(r.URL)
+		if u == "" || !exploitHost(u) {
+			continue
+		}
+		out = append(out, u)
+		if len(out) == maxExploitRefs {
+			break
+		}
+	}
+	return out
+}
+
+// exploitHost reports whether u is served by a well-known public exploit /
+// proof-of-concept repository.
+func exploitHost(u string) bool {
+	for _, h := range []string{
+		"exploit-db.com",
+		"metasploit.com",
+		"packetstormsecurity.com",
+		"raw.githubusercontent.com",
+	} {
+		if strings.Contains(u, h) {
+			return true
+		}
+	}
+	return false
 }
 
 // parseRetryAfter interprets a Retry-After header, which is either a delay

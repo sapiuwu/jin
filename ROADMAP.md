@@ -63,7 +63,29 @@ Silent false-negatives in `tech-stack --cve` when NVD throttles.
 - [x] Config knobs: cache TTL / cache dir / rate-limit overrides in
   `internal/config/config.go` (flag > env > file > default).
 
-## Phase 3 — Complete SARIF output (v2.7.0)
+## Phase 3 — Latest-CVE detection & exploit awareness (v2.7.0) — SHIPPED
+
+`tech-stack --cve` now surfaces the latest vulnerabilities for a detected
+stack and whether they are exploited in the wild — informational only, never
+active exploitation.
+
+- [x] Parse NVD `publishedDate` and filter advisory `references` down to
+  public exploit / PoC links (Exploit-DB, Metasploit, Packet Storm, raw
+  GitHub PoCs), capped per CVE in `nvd_cve_checker.go`.
+- [x] Sort CVE results newest-first; the domain model gains `Published`,
+  `References`, `KnownExploited`, and `KEV` fields
+  (`internal/domain/cve.go`).
+- [x] CISA KEV cross-reference: load the catalog feed once per run
+  (cached alongside NVD data, TTL follows `--nvd-cache-ttl`), memoized
+  behind a mutex so concurrent CVE checks fetch it exactly once.
+- [x] Flag confirmed exploited CVEs as `KNOWN EXPLOITED` with CISA's
+  remediation deadline + required action, in both human and JSON reports
+  (`present_techstack.go`).
+- [x] Unit tests: newest-first ordering, exploit-link filtering, KEV
+  enrichment, graceful degradation when the KEV feed is down, and
+  single-fetch-per-run.
+
+## Phase 4 — Complete SARIF output
 
 - [ ] **Fix invalid stdout**: banner + status lines are printed before the
   SARIF document (`app.go:95`, `app.go:210`), so `jin info ... --format sarif`
@@ -107,7 +129,8 @@ Silent false-negatives in `tech-stack --cve` when NVD throttles.
 | --- | --- |
 | v2.5.0 | Phase 1: IPv6 / `host:port` parsing fixes + first unit tests — **released** |
 | v2.6.0 | Phase 2: NVD/crt.sh rate limiting, caching, error transparency |
-| v2.7.0 | Phase 3: Complete, valid SARIF output |
+| v2.7.0 | Phase 3: latest-CVE detection + CISA KEV exploit-awareness |
+| next | Phase 4: Complete, valid SARIF output |
 
 Bug fixes within a phase may be released as patch versions (e.g. v2.5.1)
 without waiting for the next phase.
