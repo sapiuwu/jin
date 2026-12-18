@@ -21,6 +21,14 @@ FROM ${BASE_IMAGE}
 
 # Install ca-certificates and tzdata
 RUN if command -v apt-get >/dev/null 2>&1; then \
+    if [ -f /etc/apt/sources.list ]; then \
+      codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"; \
+      if [ "$codename" = "bullseye" ]; then \
+        printf 'deb http://archive.debian.org/debian bullseye main\n' > /etc/apt/sources.list; \
+        printf 'deb http://archive.debian.org/debian-security bullseye-security main\n' >> /etc/apt/sources.list; \
+        echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99no-check-valid-until; \
+      fi; \
+    fi; \
     apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates tzdata && \
     rm -rf /var/lib/apt/lists/*; \
