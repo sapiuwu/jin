@@ -85,29 +85,32 @@ active exploitation.
   enrichment, graceful degradation when the KEV feed is down, and
   single-fetch-per-run.
 
-## Phase 4 — Complete SARIF output
+## Phase 4 — Complete SARIF output (v2.8.0) — SHIPPED
 
-- [ ] **Fix invalid stdout**: banner + status lines are printed before the
-  SARIF document (`app.go:95`, `app.go:210`), so `jin info ... --format sarif`
-  piped to a file is not valid JSON (see the broken `o_sarif.json` artifact
-  in the repo root). Suppress banner/status for SARIF, or require `-o`.
-- [ ] Add missing SARIF 2.1.0 elements in `present_sarif.go`:
+Valid, GitHub-code-scanning-ready SARIF for `info`/`headers`/`scan`, plus
+`tech-stack --cve` and `ports`.
+
+- [x] **Fix invalid stdout**: the banner and status lines are suppressed for
+  SARIF output, and diagnostics go to stderr (`app.go`), so
+  `jin info ... --format sarif` piped to a file is valid JSON. The broken
+  `o_sarif.json` artifact was removed from the repo.
+- [x] Add missing SARIF 2.1.0 elements in `present_sarif.go`:
   - `results[].locations[].physicalLocation.artifactLocation.uri`
-    (required by GitHub code scanning to attach alerts)
-  - `partialFingerprints` (prevents duplicate alerts every run)
+  - `partialFingerprints` (stable `jin/v1` key per rule+target)
   - `automationDetails.id` (category per command/run)
   - `tool.driver.informationUri`
   - rule `fullDescription`, `help`, `helpUri`, `properties.tags`
-  - `invocations[].executionSuccessful`
-- [ ] Passed checks → SARIF `kind: "pass"` instead of `level: "note"`.
-- [ ] Dedupe `rules[]` when two checks share the same `Name`
-  (`present_sarif.go:118` appends blindly).
-- [ ] Extend SARIF beyond `info`/`headers`/`scan`:
+  - `invocations[].executionSuccessful` + `endTimeUtc`
+- [x] Passed checks → SARIF `kind: "pass"` instead of `level: "note"`.
+- [x] Dedupe `rules[]` when two checks share the same ID (`sarifBuilder`).
+- [x] Extend SARIF beyond `info`/`headers`/`scan`:
   - `tech-stack --cve` → rule `jin/CVE-<id>`, `security-severity` from CVSS,
-    `helpUri` → NVD URL
+    `helpUri` → NVD URL, `help` with KEV action/deadline and exploit refs
   - `ports` → rule `jin/open-port`, one result per open port
-- [ ] Replace the broken `o_sarif.json` repo artifact with a valid fixture
-  and validate against the SARIF 2.1.0 schema.
+- [x] Replace the broken `o_sarif.json` repo artifact with a valid fixture
+  (`internal/adapter/in/cli/testdata/info.sarif.json`) plus unit tests
+  covering required fields, dedupe, `kind: pass`, CVE findings, and the
+  merged `scan` document.
 
 ## Backlog (unprioritized)
 
@@ -118,7 +121,8 @@ active exploitation.
 - [ ] Test coverage + CI workflow (unit tests exist for `hostutil` and the
   port-scan use case since v2.5.0; `.github/` currently only has
   `FUNDING.yml` — no build/test automation).
-- [ ] `.gitignore` for stray output artifacts (`o_*.txt`, `o_sarif.json`).
+- [x] `.gitignore` for stray output artifacts (`o_*.txt`, `o_sarif.json`); the
+  committed `o_*` artifacts were removed from the repo.
 - [ ] Public-suffix-aware root-domain extraction (see note on
   `hostutil.RootDomain` — `example.co.uk` is truncated to `co.uk`).
 - [ ] Paginate NVD queries (`resultsPerPage=20`, no `startIndex`).
@@ -130,7 +134,7 @@ active exploitation.
 | v2.5.0 | Phase 1: IPv6 / `host:port` parsing fixes + first unit tests — **released** |
 | v2.6.0 | Phase 2: NVD/crt.sh rate limiting, caching, error transparency |
 | v2.7.0 | Phase 3: latest-CVE detection + CISA KEV exploit-awareness |
-| next | Phase 4: Complete, valid SARIF output |
+| v2.8.0 | Phase 4: complete, valid SARIF output (info/headers/scan/tech-stack/ports) |
 
 Bug fixes within a phase may be released as patch versions (e.g. v2.5.1)
 without waiting for the next phase.

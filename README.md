@@ -31,6 +31,7 @@ Jin provides a suite of commands to assist with network reconnaissance, domain a
 | `-t, --target <host>` | Target URL or host for most commands. Accepts `host`, `host:port`, `[IPv6]:port`, and full URLs. |
 | `-j, --json` | Output as JSON (for piping/automation). |
 | `-o, --output <file>` | Write the JSON report to a file instead of stdout. |
+| `--format <fmt>` | Output format: `table` (default) or `sarif`. SARIF is available for `info`/`headers`/`scan` (security checks), `tech-stack --cve` (CVE findings), and `ports` (open ports). Emitted as a valid SARIF 2.1.0 document on stdout — safe to pipe into GitHub code scanning or `-o`. |
 | `-p, --ports <list>` | Custom ports for the `ports`/`scan` commands (comma-separated). Wins over a port embedded in the target. |
 | `-s, --subdomains` | Include subdomain + DNS discovery (`tech-stack`/`scan`). |
 | `--cve` | Cross-reference detected versions against the NVD. CVEs are listed newest-first and annotated when CISA's KEV catalog confirms in-the-wild exploitation (due date + required action), with public exploit references where available. (`tech-stack`/`scan`). |
@@ -87,6 +88,18 @@ brew install jin
    ```
    go build -o jin ./cmd/
    ```
+
+   The release version lives in `.env` (`JIN_VERSION`). `build.sh` and the
+   `Dockerfile` inject it into the binary at build time. To inject it in a
+   plain `go build`, pass the value with `-ldflags`:
+
+   ```
+   set -a; . ./.env; set +a
+   go build -ldflags "-X github.com/aliftech/jin/internal/version.Version=$JIN_VERSION" -o jin ./cmd/
+   ```
+
+   Without that flag the binary falls back to the version compiled into
+   `internal/version/version.go` (fine for local `go run`).
 
 4. Run the CLI:
    ```
@@ -179,8 +192,9 @@ docker run -it <yourusername>/jin:latest <command> [options] <url> [options]
 
 ## Roadmap
 
-Planned fixes and improvements are tracked in [ROADMAP.md](./ROADMAP.md)
-(complete SARIF output is next). Latest-CVE detection with CISA KEV
+Planned fixes and improvements are tracked in [ROADMAP.md](./ROADMAP.md). Valid,
+GitHub-code-scanning-ready SARIF output (with `tech-stack --cve` and `ports`
+coverage) shipped in v2.8.0 (Phase 4); latest-CVE detection with CISA KEV
 exploit-status cross-referencing shipped in v2.7.0 (Phase 3);
 NVD/crt.sh rate limiting & caching shipped in v2.6.0 (Phase 2);
 IPv6 / `host:port` target parsing shipped in v2.5.0 (Phase 1).

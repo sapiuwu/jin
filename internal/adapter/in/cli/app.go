@@ -31,6 +31,7 @@ type App struct {
 	exposed   in.ExposedService
 	cdn       in.CDNService
 	out       io.Writer
+	errOut    io.Writer       // error/diagnostic destination (default: os.Stderr)
 	color     bool
 	output    string          // when set, JSON is written to this file
 	format    string          // "table" (default) or "sarif"
@@ -42,6 +43,11 @@ type Option func(*App)
 
 // WithWriter overrides the output destination (default: os.Stdout).
 func WithWriter(w io.Writer) Option { return func(a *App) { a.out = w } }
+
+// WithErrorWriter overrides the diagnostic destination (default: os.Stderr).
+// Errors are kept off stdout so machine-readable output (e.g. SARIF) stays
+// parseable.
+func WithErrorWriter(w io.Writer) Option { return func(a *App) { a.errOut = w } }
 
 // WithColor toggles ANSI color output (default: auto, off if NO_COLOR is set).
 func WithColor(enabled bool) Option { return func(a *App) { a.color = enabled } }
@@ -80,6 +86,7 @@ func NewApp(info in.ServerInfoService, ports in.PortScanService, techstack in.Te
 		ports:     ports,
 		techstack: techstack,
 		out:       os.Stdout,
+		errOut:    os.Stderr,
 		color:     os.Getenv("NO_COLOR") == "",
 		format:    "table",
 		baseCtx:   context.Background(),
@@ -93,8 +100,24 @@ func NewApp(info in.ServerInfoService, ports in.PortScanService, techstack in.Te
 // Run executes a one-shot command line and returns an exit code. It is
 // used for direct invocations such as `jin ports -t example.com`.
 func (a *App) Run(args []string) int {
-	fmt.Fprint(a.out, a.renderBanner())
+	// Suppress the banner for SARIF output so the emitted document is the
+	// only thing on stdout (a banner would make the JSON unparseable).
+	if !wantsSARIF(args) {
+		fmt.Fprint(a.out, a.renderBanner())
+	}
 	return a.execute(args)
+}
+
+// wantsSARIF reports whether args request SARIF output. It performs a
+// best-effort scan for the --format flag so the banner can be suppressed
+// before the args are fully parsed. A parse error is ignored here; execute
+// will surface it properly.
+func wantsSARIF(args []string) bool {
+	p, err := parseArgs(args)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(p.format, "sarif")
 }
 
 // execute parses and dispatches a single command invocation. It is shared
@@ -250,6 +273,14 @@ func (a *App) runPorts(target string, p parsedArgs) int {
 		a.errorf("Error: %v", err)
 		return 1
 	}
+	if a.format == "sarif" {
+		if err := a.renderPortsSARIF(res); err != nil {
+			a.errorf("Error: %v", err)
+			return 1
+		}
+		a.noteOutput()
+		return 0
+	}
 	wantJSON := p.json || a.output != ""
 	if err := a.renderPorts(res, wantJSON); err != nil {
 		a.errorf("Error: %v", err)
@@ -284,6 +315,14 @@ func (a *App) runTechStack(target string, p parsedArgs) int {
 		}
 		a.errorf("Error: %v", err)
 		return 1
+	}
+	if a.format == "sarif" {
+		if err := a.renderTechStackSARIF(res); err != nil {
+			a.errorf("Error: %v", err)
+			return 1
+		}
+		a.noteOutput()
+		return 0
 	}
 	wantJSON := p.json || a.output != ""
 	if err := a.renderTechStack(res, wantJSON); err != nil {
@@ -373,14 +412,15 @@ func (a *App) runScan(target string, p parsedArgs) int {
 		return 1
 	}
 	if a.format == "sarif" {
-		if res.Info != nil {
-			if err := a.renderSARIF(res.Info); err != nil {
-				a.errorf("Error: %v", err)
-				return 1
-			}
+		if err := a.renderScanSARIF(res); err != nil {
+			a.errorf("Error: %v", err)
+			return 1
 		}
 		a.noteOutput()
-		return a.applySecurityGate(res.Info.Security, p)
+		if res.Info != nil {
+			return a.applySecurityGate(res.Info.Security, p)
+		}
+		return 0
 	}
 	wantJSON := p.json || a.output != ""
 	if err := a.renderScan(res, wantJSON); err != nil {
@@ -503,11 +543,16 @@ func (a *App) cyan(s string) string   { return a.paint(36, s) }
 func (a *App) white(s string) string  { return a.paint(37, s) }
 
 func (a *App) status(icon, format string, v ...any) {
+	// Status lines are progress chatter; emitting them would corrupt the
+	// SARIF document on stdout, so they are suppressed in that mode.
+	if a.format == "sarif" {
+		return
+	}
 	fmt.Fprintf(a.out, "%s %s\n", a.blue(icon), fmt.Sprintf(format, v...))
 }
 
 func (a *App) errorf(format string, v ...any) {
-	fmt.Fprintf(a.out, "%s %s\n", a.red("✗"), fmt.Sprintf(format, v...))
+	fmt.Fprintf(a.errOut, "%s %s\n", a.red("✗"), fmt.Sprintf(format, v...))
 }
 
 // finish prints a short completion marker after human-readable output.

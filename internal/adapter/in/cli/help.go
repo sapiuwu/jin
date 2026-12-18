@@ -32,7 +32,7 @@ func (a *App) help() {
 	fmt.Fprintln(a.out, "  "+a.green("-t, --target <host>")+a.white("  Target URL/host (host, host:port, [IPv6]:port, or full URL)"))
 	fmt.Fprintln(a.out, "  "+a.green("-j, --json")+a.white("            Output as JSON"))
 	fmt.Fprintln(a.out, "  "+a.green("-o, --output <file>")+a.white("     Write JSON report to a file"))
-	fmt.Fprintln(a.out, "  "+a.green("--format <fmt>")+a.white("       Output format: table (default) or sarif (info/headers/scan)"))
+	fmt.Fprintln(a.out, "  "+a.green("--format <fmt>")+a.white("       Output format: table (default) or sarif (info/headers/scan/tech-stack/ports)"))
 	fmt.Fprintln(a.out, "  "+a.green("-s, --subdomains")+a.white("    Also discover subdomains + DNS (tech-stack/scan)"))
 	fmt.Fprintln(a.out, "  "+a.green("--cve")+a.white("               Cross-reference versions vs NVD (newest first) + CISA KEV exploit status"))
 	fmt.Fprintln(a.out, "  "+a.green("-p, --ports <list>")+a.white("     Custom ports to scan (ports only, comma-separated)"))

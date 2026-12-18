@@ -2,7 +2,8 @@
 
 ## Build locally
 
-Build with the default base image (`alpine:latest`):
+Build with the default base image (`alpine:latest`) and default version
+(`dev`, unless `--build-arg VERSION` is given):
 
 ```bash
 docker build -t jin .
@@ -10,16 +11,18 @@ docker build -t jin .
 
 Build from a different base image using the `BASE_IMAGE` build argument
 (supported: `alpine:latest`, `alpine:3.20`, `debian:bookworm`,
-`debian:bullseye`, `ubuntu:22.04`, `ubuntu:24.04`):
+`debian:bullseye`, `ubuntu:22.04`, `ubuntu:24.04`), and inject the release
+version with the `VERSION` build argument:
 
 ```bash
-docker build --build-arg BASE_IMAGE=debian:bookworm -t jin:bookworm .
+docker build --build-arg BASE_IMAGE=debian:bookworm --build-arg VERSION=2.8.0 -t jin:bookworm .
 ```
 
-> The `Dockerfile` uses a single `ARG BASE_IMAGE` (default `alpine:latest`)
-> and an `ENTRYPOINT ["jin"]` with an empty `CMD`, so `docker run -it jin`
-> starts the interactive REPL by default. See `build.sh` for the matrix of
-> base images published to Docker Hub.
+> The `Dockerfile` uses `ARG BASE_IMAGE` (default `alpine:latest`) and
+> `ARG VERSION` (default `dev`). `VERSION` is injected into the binary via
+> `-ldflags -X .../version.Version`, so the banner and `jin update` report
+> the same version. See `build.sh` for the matrix of base images published to
+> Docker Hub; it reads the version from `.env`.
 
 ## Run
 

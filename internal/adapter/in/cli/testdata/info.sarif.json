@@ -1,0 +1,106 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/cs01/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "jin",
+          "version": "2.7.0",
+          "informationUri": "https://github.com/sapiuwu/jin",
+          "rules": [
+            {
+              "id": "HSTS",
+              "name": "HSTS",
+              "shortDescription": {
+                "text": "HSTS"
+              },
+              "fullDescription": {
+                "text": "Strict-Transport-Security header is missing"
+              },
+              "help": {
+                "text": "See the server's response headers and TLS configuration for remediation guidance."
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "high"
+                ],
+                "security-severity": "7.5"
+              }
+            },
+            {
+              "id": "X-Frame-Options",
+              "name": "X-Frame-Options",
+              "shortDescription": {
+                "text": "X-Frame-Options"
+              },
+              "fullDescription": {
+                "text": "X-Frame-Options is set"
+              },
+              "help": {
+                "text": "See the server's response headers and TLS configuration for remediation guidance."
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "low"
+                ],
+                "security-severity": "3.0"
+              }
+            }
+          ]
+        }
+      },
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "endTimeUtc": "2026-12-18T15:53:20Z"
+        }
+      ],
+      "automationDetails": {
+        "id": "jin/info"
+      },
+      "results": [
+        {
+          "ruleId": "HSTS",
+          "level": "error",
+          "message": {
+            "text": "Strict-Transport-Security header is missing"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "https://example.com"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "jin/v1": "HSTS\u0000https://example.com"
+          }
+        },
+        {
+          "ruleId": "X-Frame-Options",
+          "kind": "pass",
+          "message": {
+            "text": "X-Frame-Options is set"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "https://example.com"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "jin/v1": "X-Frame-Options\u0000https://example.com"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,3 +1,9 @@
 cmd/main.exe
 jin
 *.exe
+
+# Stray scan output artifacts
+o_*.txt
+o_*.json
+o_sarif.json
+out_update.txt

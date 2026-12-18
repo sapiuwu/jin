@@ -4,12 +4,17 @@ ARG BASE_IMAGE=alpine:latest
 # Build stage
 FROM golang:1.25-alpine AS builder
 
+# Version injected into the binary (from .env via build.sh / --build-arg).
+ARG VERSION=dev
+
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -a -ldflags '-extldflags "-static"' -o jin ./cmd/
+RUN CGO_ENABLED=0 GOOS=linux go build -a \
+    -ldflags "-extldflags \"-static\" -X github.com/aliftech/jin/internal/version.Version=${VERSION}" \
+    -o jin ./cmd/
 
 # Final stage — uses the ARG declared at top
 FROM ${BASE_IMAGE}
